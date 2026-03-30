@@ -122,7 +122,6 @@ struct Walker;
 class Tracer;
 class FileTracer;
 class StatTracer;
-
 struct CubesWithStatus {
   int status = 0;
   std::vector<std::vector<int>> cubes;

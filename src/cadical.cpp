@@ -4,6 +4,7 @@
 
 #include "internal.hpp"
 #include "signal.hpp" // Separate, only need for apps.
+#include "jsonl_tracer.hpp"
 
 /*------------------------------------------------------------------------*/
 
@@ -381,6 +382,9 @@ int App::main (int argc, char **argv) {
   const char *read_solution_path = 0, *write_result_path = 0;
   const char *dimacs_path = 0, *proof_path = 0;
   bool proof_specified = false, dimacs_specified = false;
+  const char *trace_path = 0;
+  bool trace_specified = false;
+  CaDiCaL::JSONLTracer *exec_tracer = 0;
   int optimize = 0, preprocessing = 0, localsearch = 0;
   const char *output_path = 0, *extension_path = 0;
   int conflict_limit = -1, decision_limit = -1;
@@ -568,7 +572,21 @@ int App::main (int argc, char **argv) {
       solver->configure (argv[i] + 2);
     } else if (set (argv[i])) {
       /* nothing do be done */
-    } else if (argv[i][0] == '-')
+    } 
+    else if (has_prefix (argv[i], "--trace=")) {
+      if (trace_specified)
+        APPERR ("multiple execution trace options '--trace=%s' and '%s'",
+                trace_path, argv[i] + 8);
+      trace_path = argv[i] + 8;
+      trace_specified = true;
+
+      if (!force_writing && most_likely_existing_cnf_file (trace_path))
+        APPERR ("trace file '%s' most likely existing CNF (use '-f')",
+                trace_path);
+      else if (!File::writable (trace_path))
+        APPERR ("trace file '%s' not writable", trace_path);
+    }
+    else if (argv[i][0] == '-')
       APPERR ("invalid option '%s'", argv[i]);
     else if (proof_specified)
       APPERR ("too many arguments");
@@ -697,6 +715,22 @@ int App::main (int argc, char **argv) {
                        tout.green_code (), proof_path, tout.normal_code ());
   } else
     solver->verbose (1, "will not generate nor write DRAT proof");
+    if (trace_specified) {
+    solver->section ("execution tracing");
+
+    exec_tracer = new CaDiCaL::JSONLTracer (trace_path);
+    if (!exec_tracer->ok ())
+      APPERR ("can not open and write execution trace to '%s'", trace_path);
+
+    const bool antecedents = true;   // include antecedent IDs in add_derived_clause
+    const bool flush = false;        // keep false; we want raw event stream
+    solver->connect_proof_tracer (exec_tracer, antecedents, flush);
+
+    solver->message ("writing execution trace to %s'%s'%s",
+                     tout.green_code (), trace_path, tout.normal_code ());
+  }
+
+
   solver->section ("parsing input");
   dimacs_name = dimacs_path ? dimacs_path : "<stdin>";
   string help;
@@ -868,6 +902,10 @@ int App::main (int argc, char **argv) {
     solver->section ("closing proof");
     solver->close_proof_trace (!get ("quiet"));
   }
+  if (trace_specified) {
+    solver->section ("closing execution trace");
+    solver->trace.close ();
+  }
 
   if (output_path) {
     solver->section ("writing output");
@@ -929,6 +967,11 @@ int App::main (int argc, char **argv) {
   if (time_limit > 0)
     alarm (0);
 #endif
+  if (exec_tracer) {
+  solver->disconnect_proof_tracer (exec_tracer);
+  delete exec_tracer;
+  exec_tracer = 0;
+  }
 
   return res;
 }

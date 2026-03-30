@@ -1,5 +1,24 @@
 #include "internal.hpp"
+#include <stdio.h>
+#include <stdarg.h>
+#include <inttypes.h>   // once, at top of the file
 
+#ifndef CADICAL_ACTION_TRACE
+#define CADICAL_ACTION_TRACE 1
+#endif
+
+#if CADICAL_ACTION_TRACE
+static inline void cadical_action_trace_impl(const char *fmt, ...) {
+  va_list ap;
+  va_start(ap, fmt);
+  vfprintf(stderr, fmt, ap);
+  fputc('\n', stderr);
+  va_end(ap);
+}
+#define CADICAL_TRACE(...) cadical_action_trace_impl(__VA_ARGS__)
+#else
+#define CADICAL_TRACE(...) do {} while (0)
+#endif
 namespace CaDiCaL {
 
 /*------------------------------------------------------------------------*/
@@ -946,6 +965,9 @@ void Internal::analyze () {
   assert (unit_chain.empty ());
   assert (unit_analyzed.empty ());
   assert (clause.empty ());
+  const int64_t cid = conflict ? conflict->id : 0;
+  CADICAL_TRACE("ANALYZE_BEGIN level=%d conflict_id=%" PRId64 " trail=%zu assigned=%d",
+              level, cid, trail.size(), num_assigned);
 
   // First update moving averages of trail height at conflict.
   //
@@ -979,6 +1001,7 @@ void Internal::analyze () {
       assert (forced);
       assert (conflict_level > 0);
       LOG ("single highest level literal %d", forced);
+      CADICAL_TRACE("ANALYZE_FORCED forced=%d conflict_level=%d", forced, conflict_level);
 
       // The pseudo code in the SAT'18 paper actually backtracks to the
       // 'second highest decision' level, while their code backtracks
@@ -986,6 +1009,7 @@ void Internal::analyze () {
       // backtracking anyhow and thus we also do the latter.
       //
       backtrack (conflict_level - 1);
+      CADICAL_TRACE("BACKTRACK_FORCED to=%d", conflict_level - 1);
 
       // if we are on decision level 0 search assign will learn unit
       // so we need a valid chain here (of course if we are not on decision
@@ -993,7 +1017,8 @@ void Internal::analyze () {
       // we can just use build_chain_for_units in propagate
       //
       build_chain_for_units (forced, conflict, 0);
-
+      const int64_t forced_by_id = conflict ? conflict->id : 0;
+      CADICAL_TRACE("ASSERT_ASSIGN lit=%d by_clause_id=%" PRId64, forced, forced_by_id);
       LOG ("forcing %d", forced);
       search_assign_driving (forced, conflict);
 
@@ -1020,6 +1045,7 @@ void Internal::analyze () {
   // Actual conflict on root level, thus formula unsatisfiable.
   //
   if (!level) {
+    CADICAL_TRACE("ANALYZE_ROOT_UNSAT conflict=%p", (void*) conflict);
     learn_empty_clause ();
     if (external->learner)
       external->export_learned_empty_clause ();
@@ -1186,11 +1212,14 @@ void Internal::analyze () {
   }
   LOG ("first UIP %d", uip);
   clause.push_back (-uip);
+  CADICAL_TRACE("UIP_FOUND uip=%d learned_init_size=%zu", uip, clause.size());
 
   // Update glue and learned (1st UIP literals) statistics.
   //
   int size = (int) clause.size ();
   const int glue = (int) levels.size () - 1;
+  CADICAL_TRACE("LEARNED_METRICS size=%d glue=%d level=%d", size, glue, level);
+
   LOG (clause, "1st UIP size %d and glue %d clause", size, glue);
   UPDATE_AVERAGE (averages.current.glue.fast, glue);
   UPDATE_AVERAGE (averages.current.glue.slow, glue);
@@ -1227,6 +1256,9 @@ void Internal::analyze () {
       external->export_learned_large_clause (clause);
   } else if (external->learner)
     external->export_learned_unit_clause (-uip);
+  CADICAL_TRACE("LEARNED_FINAL size=%d", (int) clause.size());
+  for (size_t k = 0; k < clause.size() && k < 16; k++)
+    CADICAL_TRACE("LEARNED_LIT k=%zu lit=%d", k, clause[k]);
 
   // Update actual size statistics.
   //
@@ -1250,11 +1282,17 @@ void Internal::analyze () {
   //
   int jump;
   Clause *driving_clause = new_driving_clause (glue, jump);
+  if (driving_clause)
+  CADICAL_TRACE("DRIVING_ID id=%lld size=%d",
+             (long long) driving_clause->id, driving_clause->size);
+
   UPDATE_AVERAGE (averages.current.jump, jump);
 
   int new_level = determine_actual_backtrack_level (jump);
   UPDATE_AVERAGE (averages.current.level, new_level);
   backtrack (new_level);
+  CADICAL_TRACE("BACKTRACK jump=%d actual_to=%d", jump, new_level);
+
 
   // It should hold that (!level <=> size == 1)
   //                 and (!uip   <=> size == 0)
@@ -1264,9 +1302,13 @@ void Internal::analyze () {
   // then lrat_chain is still valid and we will learn a unit or empty clause
   //
   if (uip) {
-    search_assign_driving (-uip, driving_clause);
-  } else
+    const int64_t by_id = driving_clause ? driving_clause->id : 0;
+    CADICAL_TRACE("ASSERT_ASSIGN lit=%d by_clause_id=%" PRId64, -uip, by_id);    search_assign_driving (-uip, driving_clause);
+  } else {
+    CADICAL_TRACE("LEARN_EMPTY");
     learn_empty_clause ();
+  }
+
 
   if (stable)
     reluctant.tick (); // Reluctant has its own 'conflict' counter.

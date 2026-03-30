@@ -1,8 +1,28 @@
 #include "internal.hpp"
+#include <stdio.h>
+#include <stdarg.h>
+#include <inttypes.h>   // once, at top of the file
 
+#ifndef CADICAL_ACTION_TRACE
+#define CADICAL_ACTION_TRACE 1
+#endif
+
+#if CADICAL_ACTION_TRACE
+static inline void cadical_action_trace_impl(const char *fmt, ...) {
+  va_list ap;
+  va_start(ap, fmt);
+  vfprintf(stderr, fmt, ap);
+  fputc('\n', stderr);
+  va_end(ap);
+}
+#define CADICAL_TRACE(...) cadical_action_trace_impl(__VA_ARGS__)
+#else
+#define CADICAL_TRACE(...) do {} while (0)
+#endif
 namespace CaDiCaL {
 
 void Internal::mark_fixed (int lit) {
+  CADICAL_TRACE("MARK_FIXED lit=%d level=%d trail=%zu", lit, level, trail.size());
   if (external->fixed_listener) {
     int elit = externalize (lit);
     assert (elit);

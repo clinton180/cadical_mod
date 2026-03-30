@@ -1,5 +1,6 @@
 #ifndef _cadical_hpp_INCLUDED
 #define _cadical_hpp_INCLUDED
+#include "exec_trace.hpp"
 
 #include <cstdint>
 #include <cstdio>
@@ -241,7 +242,7 @@ public:
   // ====== BEGIN IPASIR ===================================================
 
   // This section implements the corresponding IPASIR functionality.
-
+  exec_trace trace;
   Solver ();
   ~Solver ();
 

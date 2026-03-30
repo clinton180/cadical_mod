@@ -1,4 +1,25 @@
 #include "internal.hpp"
+// ===== CaDiCaL action tracing =====
+#include <stdio.h>
+#include <stdarg.h>
+#include <inttypes.h>   // once, at top of the file
+
+#ifndef CADICAL_ACTION_TRACE
+#define CADICAL_ACTION_TRACE 1
+#endif
+
+#if CADICAL_ACTION_TRACE
+static inline void cadical_action_trace_impl(const char *fmt, ...) {
+  va_list ap;
+  va_start(ap, fmt);
+  vfprintf(stderr, fmt, ap);
+  fputc('\n', stderr);
+  va_end(ap);
+}
+#define CADICAL_TRACE(...) cadical_action_trace_impl(__VA_ARGS__)
+#else
+#define CADICAL_TRACE(...) do {} while (0)
+#endif
 
 namespace CaDiCaL {
 
@@ -293,7 +314,15 @@ int Internal::cdcl_loop_with_inprocessing () {
     else if (unsat_constraint)
       res = 20;
     else if (!propagate_wrapper ())
-      analyze_wrapper (); // propagate and analyze
+      {
+        // conflict found during propagation
+        // 'level' is current decision level
+        // 'conflict' is typically a Clause* (or encoded) stored in Internal
+        CADICAL_TRACE("CONFLICT_AFTER_PROP level=%d conflict=%p trail=%zu", level,
+              (void*) conflict, trail.size());
+        analyze_wrapper ();
+        CADICAL_TRACE("AFTER_ANALYZE level=%d conflict=%p", level, (void*) conflict);
+}
     else if (iterating)
       iterate ();                               // report learned unit
     else if (!external_propagate () || unsat) { // external propagation
@@ -314,7 +343,12 @@ int Internal::cdcl_loop_with_inprocessing () {
     else if (terminated_asynchronously ()) // externally terminated
       break;
     else if (restarting ())
-      restart (); // restart by backtracking
+      {
+        CADICAL_TRACE("RESTART_TRIGGER level=%d trail=%zu conflicts=%" PRId64,
+              level, trail.size(), stats.conflicts);
+        restart();
+        CADICAL_TRACE("RESTART_DONE level=%d trail=%zu", level, trail.size());
+      }   
     else if (rephasing ())
       rephase (); // reset variable phases
     else if (reducing ())
@@ -328,7 +362,11 @@ int Internal::cdcl_loop_with_inprocessing () {
     else if (conditioning ())
       condition (); // globally blocked clauses
     else
-      res = decide (); // next decision
+      {
+        int lit = decide();
+        CADICAL_TRACE("DECIDE level=%d lit=%d trail=%zu", level, lit, trail.size());
+        res = lit;
+      }
   }
 
   if (stable) {

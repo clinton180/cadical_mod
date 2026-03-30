@@ -1,4 +1,24 @@
 #include "internal.hpp"
+#include <stdio.h>
+#include <stdarg.h>
+#include <inttypes.h>   // once, at top of the file
+
+#ifndef CADICAL_TRACE_LOCAL
+#define CADICAL_TRACE_LOCAL 1
+#endif
+
+#if CADICAL_TRACE_LOCAL
+static inline void cadical_trace_local_impl(const char *fmt, ...) {
+  va_list ap;
+  va_start(ap, fmt);
+  vfprintf(stderr, fmt, ap);
+  fputc('\n', stderr);
+  va_end(ap);
+}
+#define CADICAL_TRACE(...) cadical_trace_local_impl(__VA_ARGS__)
+#else
+#define CADICAL_TRACE(...) do {} while (0)
+#endif
 
 namespace CaDiCaL {
 
@@ -109,6 +129,8 @@ inline void Internal::search_assign (int lit, Clause *reason) {
   assert (!val (idx));
   assert (!flags (idx).eliminated () || reason == decision_reason ||
           reason == external_reason);
+  const bool is_decision = (reason == decision_reason);
+  const bool is_external = (reason == external_reason);
   Var &v = var (idx);
   int lit_level;
   assert (!lrat || level || reason == external_reason ||
@@ -150,6 +172,21 @@ inline void Internal::search_assign (int lit, Clause *reason) {
   if (!searching_lucky_phases)
     phases.saved[idx] = tmp; // phase saving during search
   trail.push_back (lit);
+
+  const size_t trail_pos = trail.size ();   // 1-based external trace position
+
+  const char *kind =
+    is_decision ? "DECISION" :
+    (!reason ? "UNIT" :
+     (is_external ? "EXTERNAL" : "IMPLIED"));
+
+    int64_t rid = 0;
+  if (reason && reason != external_reason)
+    rid = reason->id;
+
+  CADICAL_TRACE("ASSIGN kind=%s lit=%d level=%d reason_id=%" PRId64 " trail=%zu",
+                kind, lit, v.level, rid, trail_pos);
+
 #ifdef LOGGING
   if (!lit_level)
     LOG ("root-level unit assign %d @ 0", lit);
@@ -164,6 +201,7 @@ inline void Internal::search_assign (int lit, Clause *reason) {
       __builtin_prefetch (&w, 0, 1);
     }
   }
+
   lrat_chain.clear ();
 }
 
@@ -287,7 +325,11 @@ bool Internal::propagate () {
         // there also only to simplify the code).
 
         if (b < 0)
-          conflict = w.clause; // but continue ...
+          {
+            conflict = w.clause;
+            CADICAL_TRACE("CONFLICT type=binary level=%d a=%d b=%d other_val=%d propagated=%" PRId64 " trail=%zu",
+            level, lit, w.blit, b, propagated, trail.size());
+          } 
         else {
           build_chain_for_units (w.blit, w.clause, 0);
           search_assign (w.blit, w.clause);
@@ -445,6 +487,10 @@ bool Internal::propagate () {
             // literals as well (still 'v < 0'), thus we found a conflict.
 
             conflict = w.clause;
+            const uint64_t cid = conflict ? conflict->id : 0;
+            CADICAL_TRACE("CONFLICT type=long level=%d clause_id=%" PRIu64 " propagated=%" PRId64 " trail=%zu",
+              level, cid, propagated, trail.size());
+
             break;
           }
         }
